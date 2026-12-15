@@ -343,13 +343,25 @@ function buildCaption(video, scriptData) {
 }
 
 async function getOrCreateTikTokUploadTab() {
-  const existing = await chrome.tabs.query({ url: ['https://www.tiktok.com/*', 'https://studio.tiktok.com/*'] });
-  const uploadTab = existing.find((t) => (t.url || '').includes('/tiktokstudio/upload') || (t.url || '').includes('/upload'));
-  if (uploadTab && uploadTab.id) {
-    await chrome.tabs.update(uploadTab.id, { active: true });
-    await chrome.tabs.reload(uploadTab.id);
-    await waitForTabComplete(uploadTab.id, 30000);
-    return uploadTab.id;
+  const existing = await chrome.tabs.query({
+    url: ['https://www.tiktok.com/*', 'https://tiktok.com/*', 'https://studio.tiktok.com/*']
+  });
+
+  const targetTab =
+    existing.find((t) => (t.url || '').includes('/tiktokstudio/upload') || (t.url || '').includes('/upload')) ||
+    existing.find((t) => (t.url || '').includes('tiktokstudio')) ||
+    existing[0];
+
+  if (targetTab && targetTab.id) {
+    const waitPromise = waitForTabComplete(targetTab.id, 30000);
+    if ((targetTab.url || '').startsWith(TIKTOK_UPLOAD_URL)) {
+      await chrome.tabs.update(targetTab.id, { active: true });
+      await chrome.tabs.reload(targetTab.id);
+    } else {
+      await chrome.tabs.update(targetTab.id, { url: TIKTOK_UPLOAD_URL, active: true });
+    }
+    await waitPromise;
+    return targetTab.id;
   }
 
   const created = await chrome.tabs.create({ url: TIKTOK_UPLOAD_URL, active: true });
