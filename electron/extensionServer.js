@@ -1245,7 +1245,7 @@ class ExtensionServer {
 
     const prompt = [
       `Bạn là biên tập viên tin tức nóng (hot news). Hãy đọc kỹ và tổng hợp nội dung của CẢ ${validArticles.length} bài tin tức dưới đây về từ khóa "${keyword}" thành 1 bản tin hót, lôi cuốn, đầy đủ diễn biến và chi tiết quan trọng nhất.`,
-      `NGÔN NGỮ ĐẦU RA BẮT BUỘC: ${language} (toàn bộ title, hook và sentences phải viết bằng ${language}).`,
+      `NGÔN NGỮ ĐẦU RA BẮT BUỘC: ${language} (toàn bộ title, hook, sentences và imageQuery phải viết bằng ${language}).`,
       `Yêu cầu JSON:`,
       `- "hasContent": true`,
       `- "keyword": "${keyword}"`,
@@ -1255,7 +1255,7 @@ class ExtensionServer {
       `- "sentences": Mảng gồm ĐÚNG 12 đến 15 câu thoại súc tích (tổng thời lượng đọc BẮT BUỘC TRÊN 1 PHÚT khoảng 65-85 giây) viết bằng ${language}. Câu ĐẦU TIÊN (index 0) BẮT BUỘC phải là câu hook ngắn gọn (6-12 từ, durationSec khoảng 2.5-3.5s) để thu hút người xem ngay lập tức; các câu tiếp theo kể đầy đủ diễn biến hấp dẫn từ các bài báo (khoảng 12-18 từ/câu, durationSec từ 4.5 đến 6.5). Mỗi phần tử gồm:`,
       `  + "text": câu thoại bằng ${language}.`,
       `  + "durationSec": số giây đọc câu đó.`,
-      `  + "imageQuery": 1 cụm từ khóa tìm kiếm Google Images GIÀU TỪ KHÓA bằng TIẾNG ANH (8-12 từ khóa chi tiết gắn với tin tức đó: luôn kết hợp tên sự kiện/vụ việc chính + nhân vật/tổ chức + địa điểm + bối cảnh + năm/news để Google Images trả về đúng ảnh thời sự của vụ việc; ví dụ: "David Alston Milwaukee mosque shooting volunteer security guard tribute 2026 news", "Jeffrey Norman Milwaukee police chief mosque shooting press conference 2026").`,
+      `  + "imageQuery": 1 cụm từ khóa tìm kiếm Google Images GIÀU TỪ KHÓA bằng ${language} (8-12 từ khóa chi tiết gắn với tin tức đó: luôn kết hợp tên sự kiện/vụ việc chính + nhân vật/tổ chức + địa điểm + bối cảnh + năm/tin tức bằng ${language} để Google Images trả về đúng ảnh thời sự của vụ việc).`,
       ...(compactCatalog ? ['', `DANH SÁCH NHẠC (id|tên|tags):`, compactCatalog] : []),
       ``,
       `NỘI DUNG ${validArticles.length} TIN TỨC:`,
