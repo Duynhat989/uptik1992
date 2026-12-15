@@ -1249,7 +1249,7 @@ class ExtensionServer {
       `Yêu cầu JSON:`,
       `- "hasContent": true`,
       `- "keyword": "${keyword}"`,
-      `- "title": 1 tiêu đề giật gân, thu hút, chuẩn tin nóng bằng ${language}, và CUỐI tiêu đề BẮT BUỘC kèm 3 đến 5 thẻ hashtag dạng #thetag viết liền không dấu cách liên quan trực tiếp đến chủ đề/từ khóa (ví dụ: "... #tinhot #thethao #xuhuong" hoặc "... #GTA6 #GamingNews #Trending").`,
+      `- "title": 1 tiêu đề giật gân, thu hút, chuẩn tin nóng bằng ${language}, và CUỐI tiêu đề BẮT BUỘC kèm 2 đến 5 thẻ hashtag dạng #thetag viết liền không dấu cách liên quan trực tiếp đến chủ đề/từ khóa (ví dụ: "... #tinhot #xuhuong" hoặc "... #GTA6 #GamingNews #Trending").`,
       `- "hook": 1 câu hook mở đầu CỰC NGẮN GỌN (chỉ 6 đến 12 từ, đánh thẳng vào cao trào, gây tò mò để giữ chân người xem ngay 2-3 giây đầu) bằng ${language}.`,
       `- "musicId": Chọn ĐÚNG 1 mã ID bài nhạc phù hợp nhất với cảm xúc/chủ đề bản tin từ DANH SÁCH NHẠC dưới đây.`,
       `- "sentences": Mảng gồm ĐÚNG 12 đến 15 câu thoại súc tích (tổng thời lượng đọc BẮT BUỘC TRÊN 1 PHÚT khoảng 65-85 giây) viết bằng ${language}. Câu ĐẦU TIÊN (index 0) BẮT BUỘC phải là câu hook ngắn gọn (6-12 từ, durationSec khoảng 2.5-3.5s) để thu hút người xem ngay lập tức; các câu tiếp theo kể đầy đủ diễn biến hấp dẫn từ các bài báo (khoảng 12-18 từ/câu, durationSec từ 4.5 đến 6.5). Mỗi phần tử gồm:`,

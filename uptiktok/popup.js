@@ -1,6 +1,9 @@
 const serverBadge = document.getElementById('serverBadge');
 const pingInfo = document.getElementById('pingInfo');
 const autoUploadToggle = document.getElementById('autoUploadToggle');
+const dailyCountInfo = document.getElementById('dailyCountInfo');
+const maxPerDayInput = document.getElementById('maxPerDayInput');
+const btnSaveLimit = document.getElementById('btnSaveLimit');
 const statusMsg = document.getElementById('statusMsg');
 const btnUploadNow = document.getElementById('btnUploadNow');
 const btnRefresh = document.getElementById('btnRefresh');
@@ -8,6 +11,15 @@ const btnOpenStudio = document.getElementById('btnOpenStudio');
 const videoCount = document.getElementById('videoCount');
 const videoList = document.getElementById('videoList');
 const logList = document.getElementById('logList');
+const reportEnabledToggle = document.getElementById('reportEnabledToggle');
+const telegramTokenInput = document.getElementById('telegramTokenInput');
+const telegramRoomInput = document.getElementById('telegramRoomInput');
+const btnSaveReport = document.getElementById('btnSaveReport');
+const btnTestReport = document.getElementById('btnTestReport');
+const reportFeedback = document.getElementById('reportFeedback');
+
+let reportFieldsInitialized = false;
+let limitFieldInitialized = false;
 
 function renderState(s) {
   if (!s) return;
@@ -27,6 +39,22 @@ function renderState(s) {
 
   autoUploadToggle.checked = Boolean(s.autoUpload);
   statusMsg.textContent = s.statusMessage || '';
+
+  const maxPerDay = Number(s.maxUploadsPerDay) || 0;
+  const todayCount = Number(s.todayUploadCount) || 0;
+  dailyCountInfo.textContent = maxPerDay > 0 ? `${todayCount} / ${maxPerDay}` : `${todayCount} (Không giới hạn)`;
+
+  if (!limitFieldInitialized) {
+    maxPerDayInput.value = String(maxPerDay);
+    limitFieldInitialized = true;
+  }
+
+  if (!reportFieldsInitialized) {
+    reportEnabledToggle.checked = s.reportEnabled !== false;
+    telegramTokenInput.value = s.telegramToken || '';
+    telegramRoomInput.value = s.telegramRoomId || '';
+    reportFieldsInitialized = true;
+  }
 
   const videos = Array.isArray(s.videos) ? s.videos : [];
   videoCount.textContent = String(videos.length);
@@ -92,6 +120,20 @@ autoUploadToggle.addEventListener('change', () => {
   });
 });
 
+function saveDailyLimit() {
+  const val = Math.max(0, Math.floor(Number(maxPerDayInput.value) || 0));
+  maxPerDayInput.value = String(val);
+  chrome.runtime.sendMessage(
+    { type: 'SET_MAX_UPLOADS_PER_DAY', maxUploadsPerDay: val },
+    () => refreshState()
+  );
+}
+
+btnSaveLimit.addEventListener('click', saveDailyLimit);
+maxPerDayInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') saveDailyLimit();
+});
+
 btnUploadNow.addEventListener('click', () => {
   chrome.runtime.sendMessage({ type: 'UPLOAD_NEXT_NOW' }, () => refreshState());
 });
@@ -104,6 +146,67 @@ btnRefresh.addEventListener('click', () => {
 
 btnOpenStudio.addEventListener('click', () => {
   chrome.runtime.sendMessage({ type: 'OPEN_TIKTOK_STUDIO' });
+});
+
+function showReportFeedback(msg, isError = false) {
+  reportFeedback.textContent = msg;
+  reportFeedback.className = `report-feedback ${isError ? 'err' : 'ok'}`;
+}
+
+function saveReportConfig(callback) {
+  chrome.runtime.sendMessage(
+    {
+      type: 'SAVE_REPORT_CONFIG',
+      reportEnabled: reportEnabledToggle.checked,
+      telegramToken: telegramTokenInput.value.trim(),
+      telegramRoomId: telegramRoomInput.value.trim()
+    },
+    (res) => {
+      if (callback) callback(res);
+    }
+  );
+}
+
+reportEnabledToggle.addEventListener('change', () => {
+  saveReportConfig(() => {
+    showReportFeedback(reportEnabledToggle.checked ? 'Đã bật báo cáo.' : 'Đã tắt báo cáo.');
+  });
+});
+
+btnSaveReport.addEventListener('click', () => {
+  saveReportConfig(() => {
+    showReportFeedback('Đã lưu Token & Room ID.');
+  });
+});
+
+btnTestReport.addEventListener('click', () => {
+  const token = telegramTokenInput.value.trim();
+  const roomId = telegramRoomInput.value.trim();
+  if (!token || !roomId) {
+    showReportFeedback('Vui lòng nhập đủ Bot Token và Room ID.', true);
+    return;
+  }
+  showReportFeedback('Đang gửi thử...');
+  saveReportConfig(() => {
+    chrome.runtime.sendMessage(
+      {
+        type: 'TEST_TELEGRAM_REPORT',
+        telegramToken: token,
+        telegramRoomId: roomId
+      },
+      (res) => {
+        if (chrome.runtime.lastError) {
+          showReportFeedback(chrome.runtime.lastError.message, true);
+          return;
+        }
+        if (res?.ok) {
+          showReportFeedback('Gửi thử thành công!');
+        } else {
+          showReportFeedback(`Lỗi: ${res?.error || 'Không gửi được'}`, true);
+        }
+      }
+    );
+  });
 });
 
 refreshState();

@@ -28,6 +28,17 @@
           <span class="slider"></span>
         </label>
       </div>
+      <div class="row">
+        <span class="label">Đã up hôm nay</span>
+        <span id="dailyCountInfo" class="muted">0 / 10</span>
+      </div>
+      <div class="row">
+        <span class="label">Tối đa/ngày <span class="muted">(0 = vô hạn)</span></span>
+        <div class="limit-wrap">
+          <input id="maxPerDayInput" class="input input-sm" type="number" min="0" step="1" value="10" />
+          <button id="btnSaveLimit" class="btn-mini">Lưu</button>
+        </div>
+      </div>
       <div id="statusMsg" class="status-text">Đang khởi động...</div>
     </div>
 
@@ -42,6 +53,30 @@
     </div>
     <div id="videoList" class="video-list">
       <div class="empty">Chưa có video nào</div>
+    </div>
+
+    <div class="section-title">Báo cáo sau khi upload (Telegram)</div>
+    <div class="card">
+      <div class="row">
+        <span class="label">Gửi báo cáo</span>
+        <label class="switch">
+          <input type="checkbox" id="reportEnabledToggle" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="field">
+        <label class="field-label" for="telegramTokenInput">Bot Token</label>
+        <input id="telegramTokenInput" class="input" type="password" placeholder="123456789:ABCdef..." autocomplete="off" />
+      </div>
+      <div class="field">
+        <label class="field-label" for="telegramRoomInput">Room / Chat ID</label>
+        <input id="telegramRoomInput" class="input" type="text" placeholder="-1001234567890" autocomplete="off" />
+      </div>
+      <div class="report-actions">
+        <button id="btnSaveReport" class="btn secondary">Lưu cấu hình</button>
+        <button id="btnTestReport" class="btn secondary">Gửi thử</button>
+      </div>
+      <div id="reportFeedback" class="report-feedback"></div>
     </div>
 
     <div class="section-title">Nhật ký</div>

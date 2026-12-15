@@ -9,6 +9,11 @@ const FAILURE_COOLDOWN_MS = 120000;
 const state = {
   serverConnected: false,
   autoUpload: true,
+  maxUploadsPerDay: 10,
+  todayUploadCount: 0,
+  reportEnabled: true,
+  telegramToken: '',
+  telegramRoomId: '',
   isUploading: false,
   currentVideoId: null,
   statusMessage: 'Đang ping server cổng 1992...',
@@ -17,6 +22,39 @@ const state = {
   videos: [],
   logs: []
 };
+
+let dailyStats = {
+  date: '',
+  count: 0
+};
+
+function getLocalDateKey() {
+  const d = new Date();
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function syncDailyStatsDate() {
+  const today = getLocalDateKey();
+  if (dailyStats.date !== today) {
+    dailyStats = { date: today, count: 0 };
+  }
+  state.todayUploadCount = dailyStats.count;
+}
+
+function isDailyLimitReached() {
+  syncDailyStatsDate();
+  return state.maxUploadsPerDay > 0 && dailyStats.count >= state.maxUploadsPerDay;
+}
+
+function incrementTodayUploadCount() {
+  syncDailyStatsDate();
+  dailyStats.count += 1;
+  state.todayUploadCount = dailyStats.count;
+  chrome.storage.local.set({ uptiktok_dailyStats: dailyStats }).catch?.(() => {});
+}
 
 const failedCooldownUntil = new Map();
 let pingInFlight = false;
@@ -39,12 +77,89 @@ function addLog(text, level = 'info') {
 
 async function loadSettings() {
   try {
-    const res = await chrome.storage.local.get(['uptiktok_autoUpload']);
+    const res = await chrome.storage.local.get([
+      'uptiktok_autoUpload',
+      'uptiktok_maxUploadsPerDay',
+      'uptiktok_dailyStats',
+      'uptiktok_reportEnabled',
+      'uptiktok_telegramToken',
+      'uptiktok_telegramRoomId'
+    ]);
     if (typeof res.uptiktok_autoUpload === 'boolean') {
       state.autoUpload = res.uptiktok_autoUpload;
     }
+    if (typeof res.uptiktok_maxUploadsPerDay === 'number' && !Number.isNaN(res.uptiktok_maxUploadsPerDay)) {
+      state.maxUploadsPerDay = Math.max(0, Math.floor(res.uptiktok_maxUploadsPerDay));
+    }
+    if (res.uptiktok_dailyStats && typeof res.uptiktok_dailyStats === 'object') {
+      dailyStats = {
+        date: String(res.uptiktok_dailyStats.date || ''),
+        count: Number(res.uptiktok_dailyStats.count) || 0
+      };
+    }
+    syncDailyStatsDate();
+    if (typeof res.uptiktok_reportEnabled === 'boolean') {
+      state.reportEnabled = res.uptiktok_reportEnabled;
+    }
+    if (typeof res.uptiktok_telegramToken === 'string') {
+      state.telegramToken = res.uptiktok_telegramToken;
+    }
+    if (typeof res.uptiktok_telegramRoomId === 'string') {
+      state.telegramRoomId = res.uptiktok_telegramRoomId;
+    }
   } catch {
     // ignore
+  }
+}
+
+async function sendTelegramMessage(text, { token = state.telegramToken, roomId = state.telegramRoomId } = {}) {
+  const cleanToken = String(token || '').trim();
+  const cleanRoomId = String(roomId || '').trim();
+  if (!cleanToken || !cleanRoomId) {
+    return { ok: false, error: 'Chưa cấu hình Token hoặc Room ID.' };
+  }
+
+  const url = `https://api.telegram.org/bot${encodeURIComponent(cleanToken)}/sendMessage`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      chat_id: cleanRoomId,
+      text,
+      disable_web_page_preview: true
+    })
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.ok) {
+    throw new Error(data?.description || `Telegram HTTP ${res.status}`);
+  }
+  return { ok: true };
+}
+
+async function sendUploadReport({ video, caption = '', tiktokUrl = '', ok = true, error = '' }) {
+  if (!state.reportEnabled) return;
+  if (!String(state.telegramToken || '').trim() || !String(state.telegramRoomId || '').trim()) {
+    return;
+  }
+
+  const timeStr = new Date().toLocaleString('vi-VN', { hour12: false });
+  const lines = [
+    ok ? '✅ ĐÃ ĐĂNG TIKTOK THÀNH CÔNG' : '❌ UPLOAD TIKTOK THẤT BẠI',
+    `• Từ khóa: ${video?.keyword || video?.kwFolder || ''}`,
+    `• Thư mục: ${video?.dayFolder || ''}/${video?.kwFolder || ''}`,
+    video?.language ? `• Ngôn ngữ: ${video.language}` : '',
+    `• Thời gian: ${timeStr}`,
+    tiktokUrl ? `• Link: ${tiktokUrl}` : '',
+    caption ? `• Title:\n${caption.slice(0, 600)}` : '',
+    !ok && error ? `• Lỗi: ${error}` : ''
+  ].filter(Boolean);
+
+  try {
+    await sendTelegramMessage(lines.join('\n'));
+    addLog(`Đã gửi báo cáo Telegram cho "${video?.keyword || video?.id}".`, 'info');
+  } catch (err) {
+    addLog(`Lỗi gửi báo cáo Telegram: ${err?.message || String(err)}`, 'warn');
   }
 }
 
@@ -59,7 +174,7 @@ function arrayBufferToBase64(buffer) {
   return btoa(binary);
 }
 
-function buildHashtags(keyword, language = '') {
+function buildHashtags(keyword, language = '', maxTags = 4) {
   const clean = String(keyword || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -75,26 +190,46 @@ function buildHashtags(keyword, language = '') {
   if (words.length > 0) {
     tags.push('#' + words.join('').toLowerCase());
   }
-  for (const w of words.slice(0, 3)) {
-    if (w.length >= 2) tags.push('#' + w.toLowerCase());
-  }
   const isVi = String(language).toLowerCase().includes('việt');
   tags.push(isVi ? '#tintuc' : '#news');
   tags.push('#trending');
   tags.push('#fyp');
 
-  return Array.from(new Set(tags)).join(' ');
+  return Array.from(new Set(tags)).slice(0, maxTags);
 }
 
 function buildCaption(video, scriptData) {
   const title = String(scriptData?.title || video.title || video.keyword || '').trim();
   const hook = String(scriptData?.hook || video.hook || '').trim();
-  const hashtags = buildHashtags(scriptData?.keyword || video.keyword, scriptData?.language || video.language);
+
+  const existingTags = (title + ' ' + hook).match(/#[a-zA-Z0-9_\u00C0-\u024F\u1E00-\u1EFF]+/g) || [];
+  const uniqueExisting = Array.from(new Set(existingTags.map((t) => t.toLowerCase())));
+
+  let extraTags = [];
+  if (uniqueExisting.length < 2) {
+    const candidates = buildHashtags(scriptData?.keyword || video.keyword, scriptData?.language || video.language, 4);
+    for (const tag of candidates) {
+      if (uniqueExisting.length + extraTags.length >= 4) break;
+      if (!uniqueExisting.includes(tag.toLowerCase())) {
+        extraTags.push(tag);
+      }
+    }
+  }
+
+  // If title already has > 5 hashtags, trim excess hashtags from the end of title
+  let cleanTitle = title;
+  if (existingTags.length > 5) {
+    let seen = 0;
+    cleanTitle = cleanTitle.replace(/#[a-zA-Z0-9_\u00C0-\u024F\u1E00-\u1EFF]+/g, (m) => {
+      seen += 1;
+      return seen <= 5 ? m : '';
+    }).replace(/\s{2,}/g, ' ').trim();
+  }
 
   const parts = [];
-  if (title) parts.push(title);
-  if (hook && hook.toLowerCase() !== title.toLowerCase()) parts.push(hook);
-  if (hashtags) parts.push(hashtags);
+  if (cleanTitle) parts.push(cleanTitle);
+  if (hook && hook.toLowerCase() !== cleanTitle.toLowerCase()) parts.push(hook);
+  if (extraTags.length > 0) parts.push(extraTags.join(' '));
 
   let caption = parts.join('\n\n').trim();
   if (caption.length > 2150) {
@@ -310,6 +445,12 @@ async function uploadVideoToTikTok(video) {
         failedCooldownUntil.set(video.id, Date.now() + FAILURE_COOLDOWN_MS);
         addLog(`Upload thất bại (${video.keyword}): ${uploadRes?.error || 'Lỗi không xác định'}`, 'error');
       }
+      await sendUploadReport({
+        video,
+        caption,
+        ok: false,
+        error: uploadRes?.error || 'Lỗi không xác định'
+      });
       return;
     }
 
@@ -329,6 +470,15 @@ async function uploadVideoToTikTok(video) {
     } else {
       addLog(`Upload TikTok thành công: "${video.keyword}"!`, 'info');
     }
+
+    incrementTodayUploadCount();
+
+    await sendUploadReport({
+      video,
+      caption,
+      tiktokUrl: uploadRes.tiktokUrl || '',
+      ok: true
+    });
 
     failedCooldownUntil.delete(video.id);
     await pingAndPoll({ skipAutoUpload: true });
@@ -367,15 +517,19 @@ async function pingAndPoll({ skipAutoUpload = false } = {}) {
     state.pingCount += 1;
     state.videos = Array.isArray(data.videos) ? data.videos : [];
 
+    syncDailyStatsDate();
+
     if (!state.isUploading) {
-      if (state.videos.length === 0) {
+      if (isDailyLimitReached()) {
+        state.statusMessage = `Đã đạt giới hạn hôm nay (${state.todayUploadCount}/${state.maxUploadsPerDay} video)`;
+      } else if (state.videos.length === 0) {
         state.statusMessage = `Đang chờ video mới từ /data (ping #${state.pingCount})`;
       } else {
         state.statusMessage = `Có ${state.videos.length} video chưa đăng trong /data`;
       }
     }
 
-    if (!skipAutoUpload && state.autoUpload && !state.isUploading && state.videos.length > 0) {
+    if (!skipAutoUpload && state.autoUpload && !state.isUploading && !isDailyLimitReached() && state.videos.length > 0) {
       const nextVideo = pickNextVideo(state.videos);
       if (nextVideo) {
         uploadVideoToTikTok(nextVideo);
@@ -448,7 +602,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || !msg.type) return false;
 
   if (msg.type === 'GET_STATE') {
+    syncDailyStatsDate();
     sendResponse(state);
+    return true;
+  }
+
+  if (msg.type === 'SET_MAX_UPLOADS_PER_DAY') {
+    const val = Math.max(0, Math.floor(Number(msg.maxUploadsPerDay) || 0));
+    state.maxUploadsPerDay = val;
+    chrome.storage.local.set({ uptiktok_maxUploadsPerDay: val });
+    addLog(val === 0 ? 'Đã đặt giới hạn upload/ngày: Không giới hạn.' : `Đã đặt giới hạn upload/ngày: tối đa ${val} video.`);
+    sendResponse({ ok: true, maxUploadsPerDay: val });
     return true;
   }
 
@@ -457,6 +621,32 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     chrome.storage.local.set({ uptiktok_autoUpload: state.autoUpload });
     addLog(state.autoUpload ? 'Đã bật tự động upload TikTok.' : 'Đã tắt tự động upload TikTok.');
     sendResponse({ ok: true, autoUpload: state.autoUpload });
+    return true;
+  }
+
+  if (msg.type === 'SAVE_REPORT_CONFIG') {
+    state.reportEnabled = Boolean(msg.reportEnabled);
+    state.telegramToken = String(msg.telegramToken || '').trim();
+    state.telegramRoomId = String(msg.telegramRoomId || '').trim();
+    chrome.storage.local.set({
+      uptiktok_reportEnabled: state.reportEnabled,
+      uptiktok_telegramToken: state.telegramToken,
+      uptiktok_telegramRoomId: state.telegramRoomId
+    });
+    addLog('Đã lưu cấu hình báo cáo Telegram.');
+    sendResponse({ ok: true });
+    return true;
+  }
+
+  if (msg.type === 'TEST_TELEGRAM_REPORT') {
+    const token = String(msg.telegramToken ?? state.telegramToken ?? '').trim();
+    const roomId = String(msg.telegramRoomId ?? state.telegramRoomId ?? '').trim();
+    sendTelegramMessage(
+      `🔔 Test báo cáo từ UpTikTok Extension (${new Date().toLocaleString('vi-VN', { hour12: false })})`,
+      { token, roomId }
+    )
+      .then((r) => sendResponse(r))
+      .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
     return true;
   }
 
