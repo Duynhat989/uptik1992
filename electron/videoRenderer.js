@@ -1,31 +1,297 @@
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const http = require('http');
+const https = require('https');
+
+let ffmpegDownloadPromise = null;
+
+function verifyFfmpegExecutable(binPath) {
+  if (!binPath || typeof binPath !== 'string') return false;
+  try {
+    const res = spawnSync(binPath, ['-version'], {
+      stdio: 'ignore',
+      timeout: 5000,
+      windowsHide: true
+    });
+    return !res.error && res.status === 0;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Find FFmpeg binary path across macOS, Windows, and Linux.
  */
 function findFfmpegExecutable(customPath) {
-  if (customPath && customPath.trim() && fs.existsSync(customPath.trim())) {
-    return customPath.trim();
+  if (customPath && customPath.trim()) {
+    const trimmed = customPath.trim();
+    if (fs.existsSync(trimmed) || verifyFfmpegExecutable(trimmed)) {
+      return trimmed;
+    }
   }
 
   const candidates =
     process.platform === 'win32'
       ? [
           path.join(process.cwd(), 'ffmpeg', 'ffmpeg.exe'),
+          path.join(process.cwd(), 'ffmpeg', 'bin', 'ffmpeg.exe'),
           path.join(process.cwd(), 'ffmpeg.exe'),
           'C:\\ffmpeg\\bin\\ffmpeg.exe',
           'ffmpeg.exe'
         ]
       : [
+          path.join(process.cwd(), 'ffmpeg', 'ffmpeg'),
           '/opt/homebrew/bin/ffmpeg',
           '/usr/local/bin/ffmpeg',
           '/usr/bin/ffmpeg',
           'ffmpeg'
         ];
 
-  return candidates.find((p) => p === 'ffmpeg' || p === 'ffmpeg.exe' || fs.existsSync(p)) || 'ffmpeg';
+  for (const p of candidates) {
+    if (p === 'ffmpeg' || p === 'ffmpeg.exe') {
+      if (verifyFfmpegExecutable(p)) return p;
+    } else if (fs.existsSync(p) && verifyFfmpegExecutable(p)) {
+      return p;
+    }
+  }
+
+  return '';
+}
+
+function downloadFileWithRedirects(url, destPath, onProgress, maxRedirects = 8) {
+  return new Promise((resolve, reject) => {
+    const visit = (currentUrl, redirectsLeft) => {
+      const mod = currentUrl.startsWith('https:') ? https : http;
+      const req = mod.get(
+        currentUrl,
+        { headers: { 'User-Agent': 'VidNews-App/1.0' }, timeout: 30000 },
+        (res) => {
+          if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+            if (redirectsLeft <= 0) {
+              res.resume();
+              reject(new Error('Quá nhiều redirect khi tải FFmpeg'));
+              return;
+            }
+            const nextUrl = new URL(res.headers.location, currentUrl).toString();
+            res.resume();
+            visit(nextUrl, redirectsLeft - 1);
+            return;
+          }
+
+          if (res.statusCode !== 200) {
+            res.resume();
+            reject(new Error(`HTTP ${res.statusCode} khi tải FFmpeg`));
+            return;
+          }
+
+          const totalBytes = Number(res.headers['content-length']) || 0;
+          let downloaded = 0;
+          let lastLoggedPct = -10;
+          const fileStream = fs.createWriteStream(destPath);
+
+          res.on('data', (chunk) => {
+            downloaded += chunk.length;
+            if (totalBytes > 0 && onProgress) {
+              const pct = Math.floor((downloaded / totalBytes) * 100);
+              if (pct >= lastLoggedPct + 15) {
+                lastLoggedPct = pct;
+                onProgress(pct, downloaded, totalBytes);
+              }
+            }
+          });
+
+          fileStream.on('finish', () => {
+            fileStream.close(() => resolve());
+          });
+          fileStream.on('error', (err) => {
+            try {
+              fs.unlinkSync(destPath);
+            } catch {
+              // ignore
+            }
+            reject(err);
+          });
+          res.on('error', (err) => {
+            fileStream.destroy();
+            reject(err);
+          });
+
+          res.pipe(fileStream);
+        }
+      );
+
+      req.on('timeout', () => {
+        req.destroy(new Error('Hết thời gian kết nối khi tải FFmpeg'));
+      });
+      req.on('error', reject);
+    };
+
+    visit(url, maxRedirects);
+  });
+}
+
+function findFileRecursive(dir, targetName) {
+  if (!fs.existsSync(dir)) return '';
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  for (const ent of entries) {
+    const full = path.join(dir, ent.name);
+    if (ent.isFile() && ent.name.toLowerCase() === targetName.toLowerCase()) {
+      return full;
+    }
+    if (ent.isDirectory()) {
+      const found = findFileRecursive(full, targetName);
+      if (found) return found;
+    }
+  }
+  return '';
+}
+
+function runCommandSync(cmd, args) {
+  const res = spawnSync(cmd, args, {
+    encoding: 'utf8',
+    timeout: 180000,
+    windowsHide: true
+  });
+  if (res.error) throw res.error;
+  if (res.status !== 0) {
+    throw new Error((res.stderr || res.stdout || `Mã lỗi ${res.status}`).trim());
+  }
+}
+
+async function downloadFfmpegBinary(onLog) {
+  const ffmpegDir = path.join(process.cwd(), 'ffmpeg');
+  fs.mkdirSync(ffmpegDir, { recursive: true });
+
+  if (process.platform === 'win32') {
+    const targetExe = path.join(ffmpegDir, 'ffmpeg.exe');
+    const archivePath = path.join(ffmpegDir, '_ffmpeg_download.zip');
+    const extractDir = path.join(ffmpegDir, '_extract_tmp');
+    const urls = [
+      'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip',
+      'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip'
+    ];
+
+    let downloadedOk = false;
+    let lastErr = null;
+    for (const url of urls) {
+      try {
+        onLog?.(`Không tìm thấy FFmpeg. Đang tải tự động từ ${url}...`, 'warn');
+        await downloadFileWithRedirects(url, archivePath, (pct, got, total) => {
+          const mbGot = (got / (1024 * 1024)).toFixed(1);
+          const mbTotal = (total / (1024 * 1024)).toFixed(1);
+          onLog?.(`Đang tải FFmpeg: ${pct}% (${mbGot}/${mbTotal} MB)...`, 'info');
+        });
+        downloadedOk = true;
+        break;
+      } catch (err) {
+        lastErr = err;
+        onLog?.(`Tải FFmpeg từ nguồn này thất bại (${err.message}), thử nguồn dự phòng...`, 'warn');
+      }
+    }
+
+    if (!downloadedOk) {
+      throw lastErr || new Error('Không thể tải FFmpeg từ các nguồn.');
+    }
+
+    onLog?.('Đang giải nén FFmpeg...', 'info');
+    fs.rmSync(extractDir, { recursive: true, force: true });
+    fs.mkdirSync(extractDir, { recursive: true });
+
+    try {
+      runCommandSync('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `Expand-Archive -LiteralPath '${archivePath.replace(/'/g, "''")}' -DestinationPath '${extractDir.replace(/'/g, "''")}' -Force`
+      ]);
+
+      const foundExe = findFileRecursive(extractDir, 'ffmpeg.exe');
+      if (!foundExe) {
+        throw new Error('Không tìm thấy ffmpeg.exe trong gói đã giải nén.');
+      }
+      fs.copyFileSync(foundExe, targetExe);
+
+      const foundProbe = findFileRecursive(extractDir, 'ffprobe.exe');
+      if (foundProbe) {
+        fs.copyFileSync(foundProbe, path.join(ffmpegDir, 'ffprobe.exe'));
+      }
+    } finally {
+      fs.rmSync(archivePath, { force: true });
+      fs.rmSync(extractDir, { recursive: true, force: true });
+    }
+
+    if (!verifyFfmpegExecutable(targetExe)) {
+      throw new Error('File ffmpeg.exe tải về không chạy được.');
+    }
+    onLog?.(`Đã tải và cài đặt FFmpeg thành công: ${targetExe}`, 'info');
+    return targetExe;
+  }
+
+  if (process.platform === 'darwin') {
+    const targetBin = path.join(ffmpegDir, 'ffmpeg');
+    const archivePath = path.join(ffmpegDir, '_ffmpeg_download.zip');
+    onLog?.('Không tìm thấy FFmpeg. Đang tải tự động cho macOS...', 'warn');
+    await downloadFileWithRedirects('https://evermeet.cx/ffmpeg/getrelease/zip', archivePath, (pct) => {
+      onLog?.(`Đang tải FFmpeg: ${pct}%...`, 'info');
+    });
+    try {
+      runCommandSync('unzip', ['-o', archivePath, '-d', ffmpegDir]);
+      fs.chmodSync(targetBin, 0o755);
+    } finally {
+      fs.rmSync(archivePath, { force: true });
+    }
+    if (!verifyFfmpegExecutable(targetBin)) {
+      throw new Error('File ffmpeg tải về cho macOS không chạy được.');
+    }
+    onLog?.(`Đã tải và cài đặt FFmpeg thành công: ${targetBin}`, 'info');
+    return targetBin;
+  }
+
+  // Linux x64 fallback
+  const targetBin = path.join(ffmpegDir, 'ffmpeg');
+  const archivePath = path.join(ffmpegDir, '_ffmpeg_download.tar.xz');
+  const extractDir = path.join(ffmpegDir, '_extract_tmp');
+  onLog?.('Không tìm thấy FFmpeg. Đang tải tự động cho Linux...', 'warn');
+  await downloadFileWithRedirects(
+    'https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz',
+    archivePath,
+    (pct) => {
+      onLog?.(`Đang tải FFmpeg: ${pct}%...`, 'info');
+    }
+  );
+  fs.rmSync(extractDir, { recursive: true, force: true });
+  fs.mkdirSync(extractDir, { recursive: true });
+  try {
+    runCommandSync('tar', ['-xf', archivePath, '-C', extractDir]);
+    const foundBin = findFileRecursive(extractDir, 'ffmpeg');
+    if (!foundBin) throw new Error('Không tìm thấy ffmpeg trong gói tar.xz.');
+    fs.copyFileSync(foundBin, targetBin);
+    fs.chmodSync(targetBin, 0o755);
+  } finally {
+    fs.rmSync(archivePath, { force: true });
+    fs.rmSync(extractDir, { recursive: true, force: true });
+  }
+  if (!verifyFfmpegExecutable(targetBin)) {
+    throw new Error('File ffmpeg tải về cho Linux không chạy được.');
+  }
+  onLog?.(`Đã tải và cài đặt FFmpeg thành công: ${targetBin}`, 'info');
+  return targetBin;
+}
+
+async function ensureFfmpegExecutable({ customPath = '', onLog } = {}) {
+  const existing = findFfmpegExecutable(customPath);
+  if (existing) {
+    return existing;
+  }
+
+  if (!ffmpegDownloadPromise) {
+    ffmpegDownloadPromise = downloadFfmpegBinary(onLog).finally(() => {
+      ffmpegDownloadPromise = null;
+    });
+  }
+
+  return ffmpegDownloadPromise;
 }
 
 /**
@@ -179,7 +445,7 @@ async function renderVideoFromKeywordDir({
   const totalWithPause =
     scaledDurations.reduce((a, b) => a + b, 0) + pauseSec * scriptData.scenes.length;
 
-  const ffmpegBin = findFfmpegExecutable(ffmpegPath);
+  const ffmpegBin = await ensureFfmpegExecutable({ customPath: ffmpegPath, onLog });
   const tmpDir = path.join(keywordDir, '_tmp_video');
   fs.mkdirSync(tmpDir, { recursive: true });
 
@@ -426,5 +692,7 @@ async function renderVideoFromKeywordDir({
 
 module.exports = {
   findFfmpegExecutable,
+  verifyFfmpegExecutable,
+  ensureFfmpegExecutable,
   renderVideoFromKeywordDir
 };

@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { ExtensionServer, getDefaultDateFolder } = require('./extensionServer');
-const { renderVideoFromKeywordDir, findFfmpegExecutable } = require('./videoRenderer');
+const { renderVideoFromKeywordDir, findFfmpegExecutable, ensureFfmpegExecutable } = require('./videoRenderer');
 
 let mainWindow = null;
 let subtitleWindow = null;
@@ -162,6 +162,18 @@ app.whenReady().then(() => {
   extensionServer.start();
 
   createWindow();
+
+  ensureFfmpegExecutable({
+    onLog: (text, level) => logMessage(text, level)
+  })
+    .then((ffmpegPath) => {
+      if (ffmpegPath && extensionServer && !extensionServer.config.ffmpegPath) {
+        extensionServer.updateConfig({ ffmpegPath });
+      }
+    })
+    .catch((err) => {
+      logMessage(`Không thể tự tải FFmpeg: ${err.message}`, 'error');
+    });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

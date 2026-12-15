@@ -137,6 +137,20 @@ function waitForTabComplete(tabId, timeoutMs = 30000) {
 
 async function ensureContentScriptReady(tabId) {
   try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      world: 'MAIN',
+      func: () => {
+        window.confirm = () => true;
+        window.alert = () => {};
+        window.onbeforeunload = null;
+      }
+    });
+  } catch {
+    // ignore if page restricts MAIN world injection
+  }
+
+  try {
     const pong = await chrome.tabs.sendMessage(tabId, { type: 'UPTIKTOK_PING_TAB' });
     if (pong?.ok) return true;
   } catch {
