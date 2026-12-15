@@ -11,6 +11,12 @@ const state = {
   autoUpload: true,
   maxUploadsPerDay: 10,
   todayUploadCount: 0,
+  timezone: 'Asia/Ho_Chi_Minh',
+  uploadWindowEnabled: true,
+  uploadWindowStart: '00:00',
+  uploadWindowEnd: '23:59',
+  minIntervalMinutes: 0,
+  lastUploadAt: 0,
   reportEnabled: true,
   telegramToken: '',
   telegramRoomId: '',
@@ -28,12 +34,88 @@ let dailyStats = {
   count: 0
 };
 
+function getSafeTimezone(tz) {
+  const candidate = String(tz || '').trim() || 'Asia/Ho_Chi_Minh';
+  try {
+    Intl.DateTimeFormat('en-US', { timeZone: candidate }).format(new Date());
+    return candidate;
+  } catch {
+    return 'Asia/Ho_Chi_Minh';
+  }
+}
+
+function getTimeInfoInTimezone(tz = state.timezone) {
+  const safeTz = getSafeTimezone(tz);
+  const now = new Date();
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: safeTz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false
+  }).formatToParts(now);
+
+  const map = {};
+  for (const p of parts) {
+    if (p.type !== 'literal') map[p.type] = p.value;
+  }
+  const hour = Number(map.hour === '24' ? '0' : map.hour) || 0;
+  const minute = Number(map.minute) || 0;
+  const second = Number(map.second) || 0;
+  const hh = String(hour).padStart(2, '0');
+  const mm = String(minute).padStart(2, '0');
+  const ss = String(second).padStart(2, '0');
+
+  return {
+    timezone: safeTz,
+    dateKey: `${map.year}-${map.month}-${map.day}`,
+    timeStr: `${hh}:${mm}:${ss}`,
+    minutesOfDay: hour * 60 + minute
+  };
+}
+
+function parseTimeToMinutes(hhmm, fallback = 0) {
+  const m = String(hhmm || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return fallback;
+  const h = Math.min(23, Math.max(0, Number(m[1])));
+  const min = Math.min(59, Math.max(0, Number(m[2])));
+  return h * 60 + min;
+}
+
+function isWithinUploadWindow() {
+  if (!state.uploadWindowEnabled) return true;
+  const info = getTimeInfoInTimezone(state.timezone);
+  const startMin = parseTimeToMinutes(state.uploadWindowStart, 0);
+  const endMin = parseTimeToMinutes(state.uploadWindowEnd, 23 * 60 + 59);
+  const cur = info.minutesOfDay;
+  if (startMin <= endMin) {
+    return cur >= startMin && cur <= endMin;
+  }
+  // Overnight window (e.g. 22:00 -> 06:00)
+  return cur >= startMin || cur <= endMin;
+}
+
+function getMinIntervalRemainingMs() {
+  const minMins = Number(state.minIntervalMinutes) || 0;
+  if (minMins <= 0 || !state.lastUploadAt) return 0;
+  const requiredMs = minMins * 60 * 1000;
+  return Math.max(0, requiredMs - (Date.now() - state.lastUploadAt));
+}
+
+function formatRemainingMs(ms) {
+  const totalSec = Math.ceil(Math.max(0, ms) / 1000);
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return hrs > 0 ? `${pad(hrs)}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
+}
+
 function getLocalDateKey() {
-  const d = new Date();
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
+  return getTimeInfoInTimezone(state.timezone).dateKey;
 }
 
 function syncDailyStatsDate() {
@@ -81,6 +163,12 @@ async function loadSettings() {
       'uptiktok_autoUpload',
       'uptiktok_maxUploadsPerDay',
       'uptiktok_dailyStats',
+      'uptiktok_timezone',
+      'uptiktok_uploadWindowEnabled',
+      'uptiktok_uploadWindowStart',
+      'uptiktok_uploadWindowEnd',
+      'uptiktok_minIntervalMinutes',
+      'uptiktok_lastUploadAt',
       'uptiktok_reportEnabled',
       'uptiktok_telegramToken',
       'uptiktok_telegramRoomId'
@@ -90,6 +178,24 @@ async function loadSettings() {
     }
     if (typeof res.uptiktok_maxUploadsPerDay === 'number' && !Number.isNaN(res.uptiktok_maxUploadsPerDay)) {
       state.maxUploadsPerDay = Math.max(0, Math.floor(res.uptiktok_maxUploadsPerDay));
+    }
+    if (typeof res.uptiktok_timezone === 'string' && res.uptiktok_timezone.trim()) {
+      state.timezone = getSafeTimezone(res.uptiktok_timezone);
+    }
+    if (typeof res.uptiktok_uploadWindowEnabled === 'boolean') {
+      state.uploadWindowEnabled = res.uptiktok_uploadWindowEnabled;
+    }
+    if (typeof res.uptiktok_uploadWindowStart === 'string' && /^\d{1,2}:\d{2}$/.test(res.uptiktok_uploadWindowStart)) {
+      state.uploadWindowStart = res.uptiktok_uploadWindowStart;
+    }
+    if (typeof res.uptiktok_uploadWindowEnd === 'string' && /^\d{1,2}:\d{2}$/.test(res.uptiktok_uploadWindowEnd)) {
+      state.uploadWindowEnd = res.uptiktok_uploadWindowEnd;
+    }
+    if (typeof res.uptiktok_minIntervalMinutes === 'number' && !Number.isNaN(res.uptiktok_minIntervalMinutes)) {
+      state.minIntervalMinutes = Math.max(0, Math.floor(res.uptiktok_minIntervalMinutes));
+    }
+    if (typeof res.uptiktok_lastUploadAt === 'number' && !Number.isNaN(res.uptiktok_lastUploadAt)) {
+      state.lastUploadAt = res.uptiktok_lastUploadAt;
     }
     if (res.uptiktok_dailyStats && typeof res.uptiktok_dailyStats === 'object') {
       dailyStats = {
@@ -472,6 +578,8 @@ async function uploadVideoToTikTok(video) {
     }
 
     incrementTodayUploadCount();
+    state.lastUploadAt = Date.now();
+    chrome.storage.local.set({ uptiktok_lastUploadAt: state.lastUploadAt }).catch?.(() => {});
 
     await sendUploadReport({
       video,
@@ -518,10 +626,16 @@ async function pingAndPoll({ skipAutoUpload = false } = {}) {
     state.videos = Array.isArray(data.videos) ? data.videos : [];
 
     syncDailyStatsDate();
+    const inWindow = isWithinUploadWindow();
+    const intervalRemainingMs = getMinIntervalRemainingMs();
 
     if (!state.isUploading) {
       if (isDailyLimitReached()) {
         state.statusMessage = `Đã đạt giới hạn hôm nay (${state.todayUploadCount}/${state.maxUploadsPerDay} video)`;
+      } else if (!inWindow) {
+        state.statusMessage = `Ngoài khung giờ up (${state.uploadWindowStart} - ${state.uploadWindowEnd} • ${state.timezone})`;
+      } else if (intervalRemainingMs > 0) {
+        state.statusMessage = `Chờ giãn cách giữa các lần up: còn ${formatRemainingMs(intervalRemainingMs)}`;
       } else if (state.videos.length === 0) {
         state.statusMessage = `Đang chờ video mới từ /data (ping #${state.pingCount})`;
       } else {
@@ -529,7 +643,15 @@ async function pingAndPoll({ skipAutoUpload = false } = {}) {
       }
     }
 
-    if (!skipAutoUpload && state.autoUpload && !state.isUploading && !isDailyLimitReached() && state.videos.length > 0) {
+    if (
+      !skipAutoUpload &&
+      state.autoUpload &&
+      !state.isUploading &&
+      !isDailyLimitReached() &&
+      inWindow &&
+      intervalRemainingMs <= 0 &&
+      state.videos.length > 0
+    ) {
       const nextVideo = pickNextVideo(state.videos);
       if (nextVideo) {
         uploadVideoToTikTok(nextVideo);
@@ -613,6 +735,31 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     chrome.storage.local.set({ uptiktok_maxUploadsPerDay: val });
     addLog(val === 0 ? 'Đã đặt giới hạn upload/ngày: Không giới hạn.' : `Đã đặt giới hạn upload/ngày: tối đa ${val} video.`);
     sendResponse({ ok: true, maxUploadsPerDay: val });
+    return true;
+  }
+
+  if (msg.type === 'SAVE_SCHEDULE_CONFIG') {
+    state.timezone = getSafeTimezone(msg.timezone);
+    state.uploadWindowEnabled = Boolean(msg.uploadWindowEnabled);
+    if (/^\d{1,2}:\d{2}$/.test(String(msg.uploadWindowStart || ''))) {
+      state.uploadWindowStart = String(msg.uploadWindowStart).padStart(5, '0');
+    }
+    if (/^\d{1,2}:\d{2}$/.test(String(msg.uploadWindowEnd || ''))) {
+      state.uploadWindowEnd = String(msg.uploadWindowEnd).padStart(5, '0');
+    }
+    state.minIntervalMinutes = Math.max(0, Math.floor(Number(msg.minIntervalMinutes) || 0));
+    syncDailyStatsDate();
+    chrome.storage.local.set({
+      uptiktok_timezone: state.timezone,
+      uptiktok_uploadWindowEnabled: state.uploadWindowEnabled,
+      uptiktok_uploadWindowStart: state.uploadWindowStart,
+      uptiktok_uploadWindowEnd: state.uploadWindowEnd,
+      uptiktok_minIntervalMinutes: state.minIntervalMinutes
+    });
+    addLog(
+      `Đã lưu lịch upload (${state.timezone}, khung ${state.uploadWindowEnabled ? `${state.uploadWindowStart}-${state.uploadWindowEnd}` : 'Mọi giờ'}, min ${state.minIntervalMinutes} phút).`
+    );
+    sendResponse({ ok: true });
     return true;
   }
 

@@ -17,12 +17,97 @@ const telegramRoomInput = document.getElementById('telegramRoomInput');
 const btnSaveReport = document.getElementById('btnSaveReport');
 const btnTestReport = document.getElementById('btnTestReport');
 const reportFeedback = document.getElementById('reportFeedback');
+const realtimeClock = document.getElementById('realtimeClock');
+const windowStatusBadge = document.getElementById('windowStatusBadge');
+const timezoneSelect = document.getElementById('timezoneSelect');
+const windowEnabledToggle = document.getElementById('windowEnabledToggle');
+const windowStartInput = document.getElementById('windowStartInput');
+const windowEndInput = document.getElementById('windowEndInput');
+const minIntervalInput = document.getElementById('minIntervalInput');
+const cooldownInfo = document.getElementById('cooldownInfo');
+const btnSaveSchedule = document.getElementById('btnSaveSchedule');
+const scheduleFeedback = document.getElementById('scheduleFeedback');
 
 let reportFieldsInitialized = false;
 let limitFieldInitialized = false;
+let scheduleFieldsInitialized = false;
+let latestState = null;
+
+function formatTimeInTz(tz) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz || 'Asia/Ho_Chi_Minh',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false
+    }).formatToParts(new Date());
+    const map = {};
+    for (const p of parts) {
+      if (p.type !== 'literal') map[p.type] = p.value;
+    }
+    const hh = map.hour === '24' ? '00' : map.hour;
+    return {
+      text: `${map.year}-${map.month}-${map.day} ${hh}:${map.minute}:${map.second}`,
+      minutesOfDay: Number(hh) * 60 + Number(map.minute)
+    };
+  } catch {
+    return { text: new Date().toLocaleTimeString('vi-VN', { hour12: false }), minutesOfDay: 0 };
+  }
+}
+
+function parseHHMM(val, fallback) {
+  const m = String(val || '').match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return fallback;
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
+function updateRealtimeClockAndCooldown() {
+  const tz = timezoneSelect.value || latestState?.timezone || 'Asia/Ho_Chi_Minh';
+  const info = formatTimeInTz(tz);
+  realtimeClock.textContent = info.text;
+
+  const winEnabled = windowEnabledToggle.checked;
+  if (!winEnabled) {
+    windowStatusBadge.textContent = 'Mọi giờ';
+    windowStatusBadge.className = 'badge online';
+  } else {
+    const startMin = parseHHMM(windowStartInput.value, 0);
+    const endMin = parseHHMM(windowEndInput.value, 1439);
+    const cur = info.minutesOfDay;
+    const allowed = startMin <= endMin ? cur >= startMin && cur <= endMin : cur >= startMin || cur <= endMin;
+    if (allowed) {
+      windowStatusBadge.textContent = 'Trong giờ';
+      windowStatusBadge.className = 'badge online';
+    } else {
+      windowStatusBadge.textContent = 'Ngoài giờ';
+      windowStatusBadge.className = 'badge offline';
+    }
+  }
+
+  const minMins = Math.max(0, Number(latestState?.minIntervalMinutes ?? minIntervalInput.value) || 0);
+  const lastAt = Number(latestState?.lastUploadAt) || 0;
+  if (minMins > 0 && lastAt > 0) {
+    const remMs = Math.max(0, minMins * 60 * 1000 - (Date.now() - lastAt));
+    if (remMs > 0) {
+      const totalSec = Math.ceil(remMs / 1000);
+      const mm = String(Math.floor(totalSec / 60)).padStart(2, '0');
+      const ss = String(totalSec % 60).padStart(2, '0');
+      cooldownInfo.textContent = `Chờ giãn cách: còn ${mm}:${ss}`;
+    } else {
+      cooldownInfo.textContent = `Giãn cách ${minMins} phút: Đã sẵn sàng`;
+    }
+  } else {
+    cooldownInfo.textContent = minMins > 0 ? `Giãn cách tối thiểu: ${minMins} phút` : 'Không giới hạn giãn cách';
+  }
+}
 
 function renderState(s) {
   if (!s) return;
+  latestState = s;
 
   if (s.serverConnected) {
     serverBadge.textContent = 'Đã kết nối';
@@ -48,6 +133,26 @@ function renderState(s) {
     maxPerDayInput.value = String(maxPerDay);
     limitFieldInitialized = true;
   }
+
+  if (!scheduleFieldsInitialized) {
+    if (s.timezone) {
+      const exists = Array.from(timezoneSelect.options).some((o) => o.value === s.timezone);
+      if (!exists) {
+        const opt = document.createElement('option');
+        opt.value = s.timezone;
+        opt.textContent = s.timezone;
+        timezoneSelect.appendChild(opt);
+      }
+      timezoneSelect.value = s.timezone;
+    }
+    windowEnabledToggle.checked = s.uploadWindowEnabled !== false;
+    windowStartInput.value = s.uploadWindowStart || '00:00';
+    windowEndInput.value = s.uploadWindowEnd || '23:59';
+    minIntervalInput.value = String(Number(s.minIntervalMinutes) || 0);
+    scheduleFieldsInitialized = true;
+  }
+
+  updateRealtimeClockAndCooldown();
 
   if (!reportFieldsInitialized) {
     reportEnabledToggle.checked = s.reportEnabled !== false;
@@ -209,5 +314,32 @@ btnTestReport.addEventListener('click', () => {
   });
 });
 
+btnSaveSchedule.addEventListener('click', () => {
+  const minInterval = Math.max(0, Math.floor(Number(minIntervalInput.value) || 0));
+  minIntervalInput.value = String(minInterval);
+  chrome.runtime.sendMessage(
+    {
+      type: 'SAVE_SCHEDULE_CONFIG',
+      timezone: timezoneSelect.value,
+      uploadWindowEnabled: windowEnabledToggle.checked,
+      uploadWindowStart: windowStartInput.value || '00:00',
+      uploadWindowEnd: windowEndInput.value || '23:59',
+      minIntervalMinutes: minInterval
+    },
+    () => {
+      scheduleFeedback.textContent = 'Đã lưu múi giờ & lịch upload.';
+      scheduleFeedback.className = 'report-feedback ok';
+      refreshState();
+    }
+  );
+});
+
+timezoneSelect.addEventListener('change', updateRealtimeClockAndCooldown);
+windowEnabledToggle.addEventListener('change', updateRealtimeClockAndCooldown);
+windowStartInput.addEventListener('change', updateRealtimeClockAndCooldown);
+windowEndInput.addEventListener('change', updateRealtimeClockAndCooldown);
+
 refreshState();
+updateRealtimeClockAndCooldown();
 setInterval(refreshState, 1500);
+setInterval(updateRealtimeClockAndCooldown, 1000);

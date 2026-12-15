@@ -48,6 +48,56 @@
       <button id="btnOpenStudio" class="btn secondary">TikTok Studio</button>
     </div>
 
+    <div class="section-title">Múi giờ &amp; Lịch upload</div>
+    <div class="card">
+      <div class="row">
+        <span class="label">Giờ hiện tại</span>
+        <div class="realtime-wrap">
+          <span id="realtimeClock" class="clock-text">--:--:--</span>
+          <span id="windowStatusBadge" class="badge online">Cho phép</span>
+        </div>
+      </div>
+      <div class="row">
+        <span class="label">Múi giờ</span>
+        <select id="timezoneSelect" class="input select-tz">
+          <option value="Asia/Ho_Chi_Minh">Việt Nam (UTC+7)</option>
+          <option value="America/New_York">New York (US East)</option>
+          <option value="America/Chicago">Chicago (US Central)</option>
+          <option value="America/Los_Angeles">Los Angeles (US West)</option>
+          <option value="Europe/London">London (UK)</option>
+          <option value="Europe/Berlin">Berlin (EU)</option>
+          <option value="Asia/Singapore">Singapore (UTC+8)</option>
+          <option value="Asia/Tokyo">Tokyo (JST)</option>
+          <option value="Asia/Seoul">Seoul (KST)</option>
+          <option value="UTC">UTC</option>
+        </select>
+      </div>
+      <div class="row">
+        <span class="label">Khung giờ up</span>
+        <label class="switch">
+          <input type="checkbox" id="windowEnabledToggle" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="row">
+        <span class="label">Cho phép từ – đến</span>
+        <div class="time-range">
+          <input id="windowStartInput" class="input input-time" type="time" value="00:00" />
+          <span class="muted">→</span>
+          <input id="windowEndInput" class="input input-time" type="time" value="23:59" />
+        </div>
+      </div>
+      <div class="row">
+        <span class="label">Min giữa mỗi lần up (phút)</span>
+        <input id="minIntervalInput" class="input input-sm" type="number" min="0" step="1" value="0" />
+      </div>
+      <div class="row">
+        <span class="muted" id="cooldownInfo">Sẵn sàng</span>
+        <button id="btnSaveSchedule" class="btn-mini">Lưu lịch</button>
+      </div>
+      <div id="scheduleFeedback" class="report-feedback"></div>
+    </div>
+
     <div class="section-title">
       Video chưa đăng trong /data (<span id="videoCount">0</span>)
     </div>

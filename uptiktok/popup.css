@@ -317,3 +317,33 @@ input:checked + .slider:before {
   padding: 4px 6px;
   text-align: center;
 }
+
+.realtime-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.clock-text {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  color: #f8fafc;
+}
+
+.select-tz {
+  width: 175px;
+  padding: 4px 6px;
+}
+
+.time-range {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.input-time {
+  width: 92px;
+  padding: 4px 6px;
+  text-align: center;
+}
