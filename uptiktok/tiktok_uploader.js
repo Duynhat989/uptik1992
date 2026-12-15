@@ -189,20 +189,34 @@
     }
   }
 
-  async function setCaptionText(editor, caption) {
-    if (!editor || !caption) return false;
+  async function clearEditor(editor) {
     editor.click();
     editor.focus();
-    await sleep(randomDelay(180, 300));
+    await sleep(randomDelay(100, 180));
 
     try {
+      const sel = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(editor);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    } catch {
       document.execCommand('selectAll', false, null);
-      await sleep(randomDelay(80, 140));
-      editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace', keyCode: 8, which: 8, bubbles: true }));
-      document.execCommand('delete', false, null);
-      editor.dispatchEvent(new KeyboardEvent('keyup', { key: 'Backspace', code: 'Backspace', keyCode: 8, which: 8, bubbles: true }));
-      await sleep(randomDelay(120, 220));
+    }
 
+    await sleep(randomDelay(80, 140));
+    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace', keyCode: 8, which: 8, bubbles: true }));
+    document.execCommand('delete', false, null);
+    editor.dispatchEvent(new KeyboardEvent('keyup', { key: 'Backspace', code: 'Backspace', keyCode: 8, which: 8, bubbles: true }));
+    await sleep(randomDelay(120, 200));
+  }
+
+  async function setCaptionText(editor, caption) {
+    if (!editor || !caption) return false;
+
+    await clearEditor(editor);
+
+    try {
       const chars = Array.from(caption);
       for (let i = 0; i < chars.length; i++) {
         if (document.activeElement !== editor && !editor.contains(document.activeElement)) {
@@ -226,6 +240,8 @@
       // fallback below
     }
 
+    await clearEditor(editor);
+
     try {
       const dt = new DataTransfer();
       dt.setData('text/plain', caption);
@@ -243,6 +259,7 @@
       // fallback below
     }
 
+    await clearEditor(editor);
     editor.textContent = caption;
     editor.dispatchEvent(new InputEvent('input', { bubbles: true, data: caption }));
     return true;

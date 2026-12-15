@@ -306,9 +306,8 @@ function buildHashtags(keyword, language = '', maxTags = 4) {
 
 function buildCaption(video, scriptData) {
   const title = String(scriptData?.title || video.title || video.keyword || '').trim();
-  const hook = String(scriptData?.hook || video.hook || '').trim();
 
-  const existingTags = (title + ' ' + hook).match(/#[a-zA-Z0-9_\u00C0-\u024F\u1E00-\u1EFF]+/g) || [];
+  const existingTags = title.match(/#[a-zA-Z0-9_\u00C0-\u024F\u1E00-\u1EFF]+/g) || [];
   const uniqueExisting = Array.from(new Set(existingTags.map((t) => t.toLowerCase())));
 
   let extraTags = [];
@@ -334,7 +333,6 @@ function buildCaption(video, scriptData) {
 
   const parts = [];
   if (cleanTitle) parts.push(cleanTitle);
-  if (hook && hook.toLowerCase() !== cleanTitle.toLowerCase()) parts.push(hook);
   if (extraTags.length > 0) parts.push(extraTags.join(' '));
 
   let caption = parts.join('\n\n').trim();
