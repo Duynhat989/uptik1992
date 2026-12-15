@@ -11,6 +11,13 @@
     metadata: null
   };
 
+  let uploadJob = {
+    status: 'idle', // 'idle' | 'running' | 'done' | 'error'
+    step: '',
+    result: null,
+    error: ''
+  };
+
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const clickedPopupButtons = new WeakSet();
 
@@ -24,30 +31,34 @@
     return rect.width > 0 && rect.height > 0;
   }
 
-  function autoConfirmUploadPopups() {
-    const modalSelectors = [
-      '[role="dialog"]',
-      '[role="alertdialog"]',
-      '.TUXModal',
-      '[data-e2e*="modal"]',
-      '[class*="Modal"]',
-      '[class*="Dialog"]'
-    ];
+  function isButtonEnabled(btn) {
+    if (!btn) return false;
+    if (btn.disabled) return false;
+    if (btn.getAttribute('aria-disabled') === 'true') return false;
+    const style = window.getComputedStyle(btn);
+    if (style.pointerEvents === 'none' || style.opacity === '0') return false;
+    return true;
+  }
 
-    const modals = [];
-    for (const sel of modalSelectors) {
-      document.querySelectorAll(sel).forEach((m) => {
-        if (isElementVisible(m) && !modals.includes(m)) {
-          modals.push(m);
-        }
-      });
-    }
+  /**
+   * Only confirms genuine blocking modals (never random panels, dropdowns, or Replace/Post before ready).
+   */
+  function autoConfirmUploadPopups({ allowPostConfirm = false } = {}) {
+    const modals = Array.from(
+      document.querySelectorAll('[role="dialog"], [role="alertdialog"], .TUXModal')
+    ).filter((m) => isElementVisible(m));
 
-    const rejectRe = /^(cancel|hủy|huỷ|close|đóng|back|quay lại|delete|xóa|xoá|remove|edit|chỉnh sửa|schedule|lên lịch|save draft|lưu bản nháp|manage your posts|quản lý bài đăng|view profile|xem hồ sơ|upload another|tải video khác|continue editing|tiếp tục chỉnh sửa)$/i;
-    const confirmRe = /^(post now|post anyway|post|continue to post|continue|confirm|ok|got it|agree|accept|allow|turn on|replace|yes|đăng ngay|tiếp tục đăng|đăng|tiếp tục|xác nhận|đồng ý|chấp nhận|cho phép|tôi đã hiểu|đã hiểu|thay thế|có)$/i;
+    const rejectRe = /^(cancel|hủy|huỷ|close|đóng|back|quay lại|delete|xóa|xoá|remove|edit|chỉnh sửa|schedule|lên lịch|save draft|lưu bản nháp|manage your posts|quản lý bài đăng|view profile|xem hồ sơ|upload another|tải video khác|continue editing|tiếp tục chỉnh sửa|replace|thay thế)$/i;
+    const prePostConfirmRe = /^(got it|agree|accept|allow|tôi đã hiểu|đã hiểu|đồng ý|chấp nhận|cho phép)$/i;
+    const postConfirmRe = /^(post now|post anyway|continue to post|confirm|yes|ok|đăng ngay|tiếp tục đăng|xác nhận|có)$/i;
     const draftDiscardRe = /^(discard|bỏ bản nháp|hủy bản nháp)$/i;
 
     for (const modal of modals) {
+      // Skip if this container holds the upload input or caption editor (not a popup)
+      if (modal.querySelector('input[type="file"], [contenteditable="true"]')) {
+        continue;
+      }
+
       const modalText = (modal.innerText || '').toLowerCase();
       // Do not dismiss final upload-success dialog before success check reads it
       if (
@@ -60,7 +71,7 @@
         continue;
       }
 
-      const buttons = Array.from(modal.querySelectorAll('button, [role="button"]'));
+      const buttons = Array.from(modal.querySelectorAll('button'));
       for (const btn of buttons) {
         if (clickedPopupButtons.has(btn)) continue;
         if (!isElementVisible(btn) || !isButtonEnabled(btn)) continue;
@@ -75,9 +86,15 @@
           modalText.includes('chưa hoàn thành');
 
         const isConfirmAttr =
-          btn.matches('button[data-e2e="confirm_button"], button[data-e2e*="confirm"], button[data-e2e*="accept"]');
+          allowPostConfirm &&
+          btn.matches('button[data-e2e="confirm_button"], button[data-e2e*="confirm"]');
 
-        if (isConfirmAttr || confirmRe.test(txt) || (isDraftModal && draftDiscardRe.test(txt))) {
+        const shouldClick =
+          prePostConfirmRe.test(txt) ||
+          (isDraftModal && draftDiscardRe.test(txt)) ||
+          (allowPostConfirm && (isConfirmAttr || postConfirmRe.test(txt)));
+
+        if (shouldClick) {
           clickedPopupButtons.add(btn);
           btn.click();
           return true;
@@ -127,25 +144,18 @@
 
   function findPostButton() {
     const byAttr = document.querySelector('button[data-e2e="post_video_button"]');
-    if (byAttr) return byAttr;
+    if (byAttr && isElementVisible(byAttr)) return byAttr;
 
     const buttons = Array.from(document.querySelectorAll('button'));
     for (const btn of buttons) {
+      if (!isElementVisible(btn)) continue;
+      if (btn.closest('[role="dialog"], [role="alertdialog"], .TUXModal')) continue;
       const txt = (btn.innerText || btn.textContent || '').trim();
       if (/^(Post|Đăng|Đăng bài)$/i.test(txt)) {
         return btn;
       }
     }
     return null;
-  }
-
-  function isButtonEnabled(btn) {
-    if (!btn) return false;
-    if (btn.disabled) return false;
-    if (btn.getAttribute('aria-disabled') === 'true') return false;
-    const style = window.getComputedStyle(btn);
-    if (style.pointerEvents === 'none' || style.opacity === '0') return false;
-    return true;
   }
 
   function randomDelay(minMs, maxMs) {
@@ -160,7 +170,7 @@
         editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertLineBreak' }));
       }
       editor.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
-      await sleep(randomDelay(110, 210));
+      await sleep(randomDelay(100, 180));
       return;
     }
 
@@ -173,9 +183,9 @@
     editor.dispatchEvent(new KeyboardEvent('keyup', { key: ch, keyCode: codePoint, which: codePoint, bubbles: true }));
 
     if (ch === ' ' || ch === ',' || ch === '.' || ch === '!' || ch === '?') {
-      await sleep(randomDelay(55, 130));
+      await sleep(randomDelay(45, 110));
     } else {
-      await sleep(randomDelay(20, 55));
+      await sleep(randomDelay(18, 48));
     }
   }
 
@@ -183,31 +193,31 @@
     if (!editor || !caption) return false;
     editor.click();
     editor.focus();
-    await sleep(randomDelay(180, 320));
+    await sleep(randomDelay(180, 300));
 
     try {
       document.execCommand('selectAll', false, null);
-      await sleep(randomDelay(80, 150));
+      await sleep(randomDelay(80, 140));
       editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace', keyCode: 8, which: 8, bubbles: true }));
       document.execCommand('delete', false, null);
       editor.dispatchEvent(new KeyboardEvent('keyup', { key: 'Backspace', code: 'Backspace', keyCode: 8, which: 8, bubbles: true }));
-      await sleep(randomDelay(140, 240));
+      await sleep(randomDelay(120, 220));
 
       const chars = Array.from(caption);
       for (let i = 0; i < chars.length; i++) {
-        // Keep focus on editor while typing
         if (document.activeElement !== editor && !editor.contains(document.activeElement)) {
           editor.focus();
         }
         await typeCharNaturally(editor, chars[i]);
-        // Occasional brief human pause
-        if (i > 0 && i % 22 === 0) {
-          await sleep(randomDelay(100, 220));
+        if (i > 0 && i % 24 === 0) {
+          await sleep(randomDelay(90, 180));
         }
       }
 
+      // Close any hashtag autocomplete dropdown
+      editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true }));
       editor.dispatchEvent(new Event('input', { bubbles: true }));
-      await sleep(randomDelay(250, 450));
+      await sleep(randomDelay(250, 400));
 
       if ((editor.innerText || '').trim().length > 0) {
         return true;
@@ -238,21 +248,23 @@
     return true;
   }
 
-  async function executeUpload({ caption }) {
+  async function runUploadFlow({ caption }) {
     if (window.location.pathname.includes('/login')) {
       return { ok: false, needLogin: true, error: 'Tài khoản TikTok chưa đăng nhập.' };
     }
 
+    let allowPostConfirm = false;
     const popupWatcher = setInterval(() => {
       try {
-        autoConfirmUploadPopups();
+        autoConfirmUploadPopups({ allowPostConfirm });
       } catch {
         // ignore
       }
-    }, 700);
+    }, 900);
 
     try {
-      autoConfirmUploadPopups();
+      uploadJob.step = 'Tìm ô chọn file video...';
+      autoConfirmUploadPopups({ allowPostConfirm: false });
 
       const fileInput = await waitForSelector(
         [
@@ -270,6 +282,7 @@
         return { ok: false, error: 'Không tìm thấy ô chọn file video trên TikTok Studio.' };
       }
 
+      uploadJob.step = 'Đang nạp file video.mp4...';
       const videoFile = assembleFile();
       uploadBuffer.chunks = [];
 
@@ -279,7 +292,7 @@
       fileInput.dispatchEvent(new Event('input', { bubbles: true }));
       fileInput.dispatchEvent(new Event('change', { bubbles: true }));
 
-      // Wait for caption editor to appear after file selection
+      uploadJob.step = 'Đang chờ ô nhập mô tả...';
       const editor = await waitForSelector(
         [
           'div[data-e2e="caption-input"] [contenteditable="true"]',
@@ -295,15 +308,15 @@
         return { ok: false, error: 'Không tìm thấy ô nhập mô tả (caption) sau khi chọn video.' };
       }
 
-      await sleep(1200);
+      uploadJob.step = 'Đang gõ tiêu đề & hashtag...';
+      await sleep(1500);
       await setCaptionText(editor, caption);
       await sleep(800);
 
-      // Wait for video upload/processing to finish and Post button to be enabled
+      uploadJob.step = 'Đang chờ video xử lý & nút Đăng khả dụng...';
       const postDeadline = Date.now() + 180000;
       let postBtn = null;
       while (Date.now() < postDeadline) {
-        autoConfirmUploadPopups();
         postBtn = findPostButton();
         if (postBtn && isButtonEnabled(postBtn)) {
           break;
@@ -315,17 +328,19 @@
         return { ok: false, error: 'Hết thời gian chờ nút Đăng (Post) khả dụng trên TikTok.' };
       }
 
+      uploadJob.step = 'Đang bấm nút Đăng...';
+      allowPostConfirm = true;
       postBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
       await sleep(400);
       postBtn.click();
-      await sleep(600);
-      autoConfirmUploadPopups();
+      await sleep(800);
+      autoConfirmUploadPopups({ allowPostConfirm: true });
 
-      // Wait for confirmation / redirect after clicking Post
+      uploadJob.step = 'Đang chờ TikTok xác nhận đăng...';
       const initialUrl = window.location.href;
       const confirmDeadline = Date.now() + 45000;
       while (Date.now() < confirmDeadline) {
-        autoConfirmUploadPopups();
+        autoConfirmUploadPopups({ allowPostConfirm: true });
         await sleep(1200);
         if (window.location.href !== initialUrl && !window.location.pathname.includes('/upload')) {
           return { ok: true, tiktokUrl: window.location.href };
@@ -366,6 +381,7 @@
         chunks: [],
         metadata: msg.metadata || null
       };
+      uploadJob = { status: 'idle', step: '', result: null, error: '' };
       sendResponse({ ok: true });
       return true;
     }
@@ -376,10 +392,40 @@
       return true;
     }
 
-    if (msg.type === 'UPTIKTOK_EXECUTE_UPLOAD') {
-      executeUpload({ caption: msg.caption || '' })
-        .then((res) => sendResponse(res))
-        .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
+    if (msg.type === 'UPTIKTOK_START_UPLOAD') {
+      if (uploadJob.status === 'running') {
+        sendResponse({ ok: true, alreadyRunning: true });
+        return true;
+      }
+      uploadJob = { status: 'running', step: 'Bắt đầu upload...', result: null, error: '' };
+      sendResponse({ ok: true, started: true });
+
+      runUploadFlow({ caption: msg.caption || '' })
+        .then((res) => {
+          if (res?.ok) {
+            uploadJob = { status: 'done', step: 'Hoàn tất', result: res, error: '' };
+          } else {
+            uploadJob = {
+              status: 'error',
+              step: 'Lỗi',
+              result: res || null,
+              error: res?.error || 'Upload thất bại'
+            };
+          }
+        })
+        .catch((err) => {
+          uploadJob = {
+            status: 'error',
+            step: 'Lỗi',
+            result: null,
+            error: err?.message || String(err)
+          };
+        });
+      return true;
+    }
+
+    if (msg.type === 'UPTIKTOK_GET_UPLOAD_STATUS') {
+      sendResponse({ ok: true, ...uploadJob, url: window.location.href });
       return true;
     }
 

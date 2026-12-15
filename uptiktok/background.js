@@ -235,10 +235,72 @@ async function uploadVideoToTikTok(video) {
     }
 
     addLog(`Đã nạp file vào TikTok Studio, đang điền mô tả & chờ nút Đăng...`);
-    const uploadRes = await chrome.tabs.sendMessage(tabId, {
-      type: 'UPTIKTOK_EXECUTE_UPLOAD',
+    await chrome.tabs.sendMessage(tabId, {
+      type: 'UPTIKTOK_START_UPLOAD',
       caption
     });
+
+    // Poll upload status cleanly in short intervals (avoids MV3 long-lived message channel drops)
+    let uploadRes = null;
+    const pollDeadline = Date.now() + 270000;
+    let lastStep = '';
+    let consecutiveMissingErrors = 0;
+
+    while (Date.now() < pollDeadline) {
+      await sleep(2000);
+
+      let tabInfo = null;
+      try {
+        tabInfo = await chrome.tabs.get(tabId);
+      } catch {
+        uploadRes = { ok: false, error: 'Tab TikTok Studio đã bị đóng.' };
+        break;
+      }
+
+      const currentUrl = tabInfo?.url || '';
+      if (
+        currentUrl.includes('tiktok.com') &&
+        !currentUrl.includes('/upload') &&
+        !currentUrl.includes('/login') &&
+        (currentUrl.includes('/content') || currentUrl.includes('/manage') || currentUrl.includes('/post'))
+      ) {
+        uploadRes = { ok: true, tiktokUrl: currentUrl };
+        break;
+      }
+
+      try {
+        const statusRes = await chrome.tabs.sendMessage(tabId, { type: 'UPTIKTOK_GET_UPLOAD_STATUS' });
+        consecutiveMissingErrors = 0;
+
+        if (statusRes?.step && statusRes.step !== lastStep) {
+          lastStep = statusRes.step;
+          state.statusMessage = `${video.keyword}: ${lastStep}`;
+        }
+
+        if (statusRes?.status === 'done') {
+          uploadRes = statusRes.result || { ok: true, tiktokUrl: statusRes.url || currentUrl };
+          break;
+        }
+        if (statusRes?.status === 'error') {
+          uploadRes = statusRes.result || { ok: false, error: statusRes.error || 'Upload thất bại.' };
+          break;
+        }
+      } catch {
+        consecutiveMissingErrors += 1;
+        if (tabInfo?.status === 'loading') {
+          consecutiveMissingErrors = 0;
+          continue;
+        }
+        if (consecutiveMissingErrors >= 5) {
+          uploadRes = { ok: false, error: 'Mất kết nối với tab TikTok Studio trong khi upload.' };
+          break;
+        }
+      }
+    }
+
+    if (!uploadRes) {
+      uploadRes = { ok: false, error: 'Hết thời gian chờ upload trên TikTok Studio.' };
+    }
 
     if (!uploadRes?.ok) {
       if (uploadRes?.needLogin) {
