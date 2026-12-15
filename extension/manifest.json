@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "VidNews Trends Controller",
+  "version": "1.0.0",
+  "description": "Điều khiển trình duyệt Chrome hiện tại để cào Google Trends, Tin tức và Hình ảnh cho ứng dụng VidNews.",
+  "permissions": [
+    "tabs",
+    "scripting",
+    "activeTab",
+    "storage"
+  ],
+  "host_permissions": [
+    "<all_urls>",
+    "http://127.0.0.1:1992/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "icons": {
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "VidNews Controller",
+    "default_icon": {
+      "48": "icon48.png",
+      "128": "icon128.png"
+    }
+  }
+}

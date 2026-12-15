@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <title>VidNews Controller</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="header">
+        <span id="statusDot" class="dot"></span>
+        <div>
+          <h1>VidNews Controller</h1>
+          <p id="statusText" class="sub">Đang kiểm tra kết nối Electron...</p>
+        </div>
+      </div>
+
+      <div id="progressBox" class="progress-box">
+        Chờ lệnh từ Electron hoặc bấm nút bên dưới.
+      </div>
+
+      <div class="actions">
+        <button id="btnStart" class="btn btn-start">▶ Chạy tự động</button>
+        <button id="btnStop" class="btn btn-stop" disabled>■ Dừng</button>
+      </div>
+    </div>
+    <script src="popup.js"></script>
+  </body>
+</html>

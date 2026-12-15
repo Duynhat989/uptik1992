@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <title>UpTikTok Auto Uploader</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <div class="title">UpTikTok Auto Uploader</div>
+      <div class="sub">Port 1992 • /data → TikTok Studio</div>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <span class="label">Server (1992)</span>
+        <span id="serverBadge" class="badge offline">Đang ping...</span>
+      </div>
+      <div class="row">
+        <span class="label">Ping liên tục</span>
+        <span id="pingInfo" class="muted">#0</span>
+      </div>
+      <div class="row">
+        <span class="label">Tự động upload</span>
+        <label class="switch">
+          <input type="checkbox" id="autoUploadToggle" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div id="statusMsg" class="status-text">Đang khởi động...</div>
+    </div>
+
+    <div class="actions">
+      <button id="btnUploadNow" class="btn primary">Upload ngay</button>
+      <button id="btnRefresh" class="btn secondary">Làm mới</button>
+      <button id="btnOpenStudio" class="btn secondary">TikTok Studio</button>
+    </div>
+
+    <div class="section-title">
+      Video chưa đăng trong /data (<span id="videoCount">0</span>)
+    </div>
+    <div id="videoList" class="video-list">
+      <div class="empty">Chưa có video nào</div>
+    </div>
+
+    <div class="section-title">Nhật ký</div>
+    <div id="logList" class="log-list"></div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

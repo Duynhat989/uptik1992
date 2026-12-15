@@ -1,0 +1,47 @@
+{
+  "manifest_version": 3,
+  "name": "VidNews UpTikTok Auto Uploader",
+  "version": "1.0.0",
+  "description": "Kết nối thư mục /data (cổng 1992), nhận đủ thông tin khi video tạo xong và tự động upload lên TikTok, ping liên tục tránh ngủ đông.",
+  "permissions": [
+    "tabs",
+    "scripting",
+    "activeTab",
+    "storage",
+    "alarms"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:1992/*",
+    "http://localhost:1992/*",
+    "https://www.tiktok.com/*",
+    "https://tiktok.com/*",
+    "https://studio.tiktok.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.tiktok.com/*",
+        "https://studio.tiktok.com/*"
+      ],
+      "js": [
+        "tiktok_uploader.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "icons": {
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "UpTikTok Auto Uploader",
+    "default_icon": {
+      "48": "icon48.png",
+      "128": "icon128.png"
+    }
+  }
+}
